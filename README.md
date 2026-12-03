@@ -6,6 +6,9 @@ An Android [NIP-55](https://github.com/nostr-protocol/nips/blob/master/55.md) si
 no user keys. Cryptographic results come from your [Heartwood](https://github.com/forgesworn/heartwood-esp32) hardware
 signer over [NIP-46](https://github.com/nostr-protocol/nips/blob/master/46.md) (Nostr relays), with
 only safe, exact repeats answered from Cambium's bounded caches.
+
+**Needs:** A 64-bit Android 8.1+ phone and a paired Heartwood hardware signer reached over Nostr relays. Holds no user keys. No money, no Lightning.
+
 The name follows the tree: cambium is the living layer between bark and the wood.
 
 ## Why

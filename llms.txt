@@ -2,6 +2,8 @@
 
 > Android NIP-55 signer proxy that holds no user keys. It answers NIP-55 intents, content-provider queries and `nostrsigner:` web links by forwarding signing and encryption to a paired Heartwood hardware signer over NIP-46 (Nostr relays). Kotlin, Gradle, package `dev.forgesworn.cambium`, MIT licence.
 
+Needs: A 64-bit Android 8.1+ phone and a paired Heartwood hardware signer reached over Nostr relays. Holds no user keys. No money, no Lightning.
+
 ## ForgeSworn ecosystem
 
 - [ForgeSworn library guide](https://forgesworn.dev/llms.txt): Find related libraries, tools and integration guides by task and runtime.
