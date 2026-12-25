@@ -1,0 +1,1 @@
+The first approval after a quiet spell no longer waits about 40 seconds for a relay that is down: Cambium checks which paired relays are up and uses those. When a website asks again, the approval screen shows its new request instead of an earlier unanswered one. ForgeSworn's own event kinds are described in words on the approval screen.
