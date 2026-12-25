@@ -29,10 +29,10 @@ object RelaySwitch {
         return relays.distinct()
     }
 
-    fun request(id: String, method: String): String = buildJsonObject {
+    fun request(id: String, method: String, params: JsonArray = JsonArray(emptyList())): String = buildJsonObject {
         put("id", id)
         put("method", method)
-        put("params", JsonArray(emptyList()))
+        put("params", params)
     }.toString()
 
     /** Called only after SDK signature verification and NIP-44 authentication. Unrelated replies
