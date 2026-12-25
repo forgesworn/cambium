@@ -228,6 +228,12 @@ Android apps              Websites
   NIP-55 defines no browser rejection callback. A web request racing into an already-invisible
   native `singleTop` instance fails closed rather than trying to reuse its theme or permission.
 
+  A website asking again while its earlier request is still unanswered *replaces* it
+  (`IntentGate.laterWebRequest`): the page has stopped waiting for the first, so approving that one
+  would send an answer nobody accepts. Approve is held for a moment after the swap, because the
+  request can change under a finger already on its way down. A native app's request, an approved
+  request still with the signer, and an unreadable link are all left alone.
+
   `silent` is decided once in `onCreate`, before any window setup, and is no longer a plain
   function of the caller's remembered choice alone the way it was pre-0.3.0: the first intent's
   `IntentGate.plan` (see `nip55/IntentGate.kt`) also looks ahead at whether its identity routing

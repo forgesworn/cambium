@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- When a website asks again, the approval screen now shows the new request. Before, an earlier
+  request left unanswered stayed on screen and the new one was dropped, so approving it sent the
+  website an answer it was no longer waiting for.
+
 ## 0.9.1 (2026-10-30)
 
 - A request approved late in Heartwood's 30-second on-device window now reaches the app that

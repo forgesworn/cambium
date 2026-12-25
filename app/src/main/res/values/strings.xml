@@ -88,6 +88,7 @@
 
     <string name="error_not_paired">Cambium is not paired with a signer.</string>
     <string name="error_busy">Cambium is busy. Please try again.</string>
+    <string name="error_web_request_in_progress">Cambium is still answering your last approval. Please try again in a moment.</string>
     <string name="error_timeout">The signer did not respond in time.</string>
     <string name="error_relay">Could not reach the relay.</string>
     <string name="error_generic">Something went wrong: %1$s</string>
