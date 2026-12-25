@@ -14,6 +14,7 @@ import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -95,6 +96,7 @@ private const val EXTRA_REJECTED = "rejected"
  * [onNewIntent] rather than a new instance. Explicit SINGLE_TOP + CLEAR_TOP batches queue
  * requests and return a bounded `results` array. Reused intents need authenticated caller
  * attribution or visible one-shot consent; they never borrow the first request's permission.
+ * A website's later request replaces its unanswered one instead -- see [IntentGate.laterWebRequest].
  *
  * App lock (see `applock/AppLockPrompt.kt`) gates exactly two actions here -- Approve and "always
  * deny" on the visible sheet, via [requireUnlockedThen] -- never the silent forwarding path in
@@ -128,6 +130,8 @@ class SignerActivity : AppCompatActivity() {
     private var finishBatchJob: Job? = null
     private var activeBatchRequest: Pair<Nip55Request, RequestContext>? = null
     private var waitingForApproval = false
+    private var showingWebRequest = false
+    private var requestDetails: AlertDialog? = null
     private var requestSequence = 0L
 
     private val batchBackPress = object : OnBackPressedCallback(false) {
@@ -226,6 +230,11 @@ class SignerActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val later = IncomingNip55RequestParser.parse(intent.dataString, intent.toRawSignerIntent())
+        if (later.transport is Nip55Transport.Web) {
+            handleLaterWebRequest(intent, later)
+            return
+        }
         // callingPackage identifies the original result recipient, not a reused intent's sender.
         val sender = if (Build.VERSION.SDK_INT >= 35) {
             runCatching { currentCaller.getPackage() }.getOrNull()
@@ -247,6 +256,33 @@ class SignerActivity : AppCompatActivity() {
         finishBatchJob?.cancel()
         pendingNativeIntents.addLast(intent to sender)
         if (!requestInProgress) processNextNativeIntent()
+    }
+
+    private fun handleLaterWebRequest(intent: Intent, later: IncomingNip55Request) {
+        when (IntentGate.laterWebRequest(later.parsed, silent, showingWebRequest, waitingForApproval)) {
+            IntentGate.LaterWebRequest.IGNORE -> Unit
+            IntentGate.LaterWebRequest.STILL_ANSWERING ->
+                Toast.makeText(this, R.string.error_web_request_in_progress, Toast.LENGTH_LONG).show()
+            IntentGate.LaterWebRequest.REPLACE -> {
+                requestDetails?.dismiss()
+                // A recreated activity must come back to the request on screen, not the first one.
+                setIntent(intent)
+                handleIncomingIntent(intent, precomputed = null)
+                if (waitingForApproval && !isFinishing) {
+                    binding.approvalScroll.scrollTo(0, 0)
+                    holdApprove()
+                }
+            }
+        }
+    }
+
+    /** The request just changed on screen, so a tap already on its way was meant for the last one. */
+    private fun holdApprove() {
+        val heldFor = requestSequence
+        binding.approveButton.isEnabled = false
+        binding.approveButton.postDelayed({
+            if (heldFor == requestSequence) binding.approveButton.isEnabled = true
+        }, REPLACED_REQUEST_HOLD_MILLIS)
     }
 
     private fun hasBatchFlags(intent: Intent): Boolean =
@@ -289,6 +325,7 @@ class SignerActivity : AppCompatActivity() {
         // Not an elvis on precomputed parsed data: a precomputed null parse means the first intent was
         // unparsable, not that it needs parsing again.
         val parsed = context.incoming.parsed
+        showingWebRequest = context.web != null
         if (parsed == null) {
             if (context.web != null && !silent) {
                 Toast.makeText(this, R.string.error_invalid_web_request, Toast.LENGTH_LONG).show()
@@ -394,7 +431,7 @@ class SignerActivity : AppCompatActivity() {
                 setTextIsSelectable(true)
                 setPadding(24, 16, 24, 16)
             }
-            MaterialAlertDialogBuilder(this).setTitle(R.string.request_details_title)
+            requestDetails = MaterialAlertDialogBuilder(this).setTitle(R.string.request_details_title)
                 .setView(ScrollView(this).apply { addView(details) })
                 .setPositiveButton(android.R.string.ok, null).show()
         }
@@ -532,6 +569,8 @@ class SignerActivity : AppCompatActivity() {
         binding.progressGroup.isVisible = false
 
         binding.approveButton.setOnClickListener {
+            // A click already queued when holdApprove disabled the button would still arrive here.
+            if (!binding.approveButton.isEnabled) return@setOnClickListener
             requireUnlockedThen {
                 if (sheetSequence != requestSequence || !waitingForApproval || isFinishing) return@requireUnlockedThen
                 if (batchRecipientIsDenied()) {
@@ -864,6 +903,10 @@ class SignerActivity : AppCompatActivity() {
         else -> null
     }
 
+    private companion object {
+        /** Long enough to notice the change, short enough not to be in the way. */
+        const val REPLACED_REQUEST_HOLD_MILLIS = 800L
+    }
 }
 
 /** The only place an `android.content.Intent` is read; everything past this is plain Kotlin. */

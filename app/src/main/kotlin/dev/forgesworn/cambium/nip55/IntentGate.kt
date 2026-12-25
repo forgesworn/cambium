@@ -103,6 +103,40 @@ object IntentGate {
         }
     }
 
+    /** What to do with a website's request that arrives while the activity already holds one. */
+    enum class LaterWebRequest {
+        /** Show it in place of the one on screen, which nobody has answered. */
+        REPLACE,
+
+        /** The one on screen was approved and is with the signer: keep it, and say so. */
+        STILL_ANSWERING,
+
+        /** Leave what is there alone. */
+        IGNORE,
+    }
+
+    /**
+     * A website cannot withdraw a request, so one the user walked away from stays on screen. When
+     * they go back and ask again it is the *newer* one they mean: approving the older would send
+     * an answer the page has stopped waiting for. Any website may replace any other's: the callback
+     * origin is only what a request says about itself, and asking from a second site after leaving
+     * the first hits the same problem.
+     *
+     * Never replaced: a native app's request ([showingWebRequest] false), whose caller is owed a
+     * result; anything on an invisible window; and an approved request, whose own result would then
+     * close the newer one. An unreadable link ([parsed] null) must not dismiss a good request.
+     */
+    fun laterWebRequest(
+        parsed: Nip55Request?,
+        silent: Boolean,
+        showingWebRequest: Boolean,
+        waitingForApproval: Boolean,
+    ): LaterWebRequest = when {
+        parsed == null || silent || !showingWebRequest -> LaterWebRequest.IGNORE
+        waitingForApproval -> LaterWebRequest.REPLACE
+        else -> LaterWebRequest.STILL_ANSWERING
+    }
+
     /**
      * Whether the first intent needs no window decorations at all -- decided once, before any
      * window setup (see `SignerActivity`'s class doc for why it cannot be re-evaluated later). A

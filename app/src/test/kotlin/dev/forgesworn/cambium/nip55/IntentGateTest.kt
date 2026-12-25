@@ -179,4 +179,37 @@ class IntentGateTest {
         assertIs<IntentGate.Plan.Forward>(IntentGate.plan(scoped, listOf(pairingA), request(), canAsk = true))
     }
 
+    // -- laterWebRequest --
+
+    private fun later(
+        parsed: Nip55Request? = request(),
+        silent: Boolean = false,
+        showingWebRequest: Boolean = true,
+        waitingForApproval: Boolean = true,
+    ) = IntentGate.laterWebRequest(parsed, silent, showingWebRequest, waitingForApproval)
+
+    @Test
+    fun `a website asking again replaces the request nobody answered`() {
+        assertEquals(IntentGate.LaterWebRequest.REPLACE, later())
+    }
+
+    @Test
+    fun `an approved request still with the signer is never replaced`() {
+        assertEquals(IntentGate.LaterWebRequest.STILL_ANSWERING, later(waitingForApproval = false))
+    }
+
+    @Test
+    fun `an unreadable link never disturbs the request on screen`() {
+        for (waiting in listOf(true, false)) {
+            assertEquals(IntentGate.LaterWebRequest.IGNORE, later(parsed = null, waitingForApproval = waiting))
+        }
+    }
+
+    @Test
+    fun `a website never replaces a native app's request or one on an invisible window`() {
+        for (waiting in listOf(true, false)) {
+            assertEquals(IntentGate.LaterWebRequest.IGNORE, later(showingWebRequest = false, waitingForApproval = waiting))
+            assertEquals(IntentGate.LaterWebRequest.IGNORE, later(silent = true, waitingForApproval = waiting))
+        }
+    }
 }
