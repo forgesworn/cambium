@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The first approval after a quiet spell no longer waits on a relay that is down. With more than one
+  paired relay, one that did not answer held every message up for ten seconds, about 40 seconds in
+  all. Cambium now checks which relays are up and uses those; the pairing itself is not changed.
 - When a website asks again, the approval screen now shows the new request. Before, an earlier
   request left unanswered stayed on screen and the new one was dropped, so approving it sent the
   website an answer it was no longer waiting for.

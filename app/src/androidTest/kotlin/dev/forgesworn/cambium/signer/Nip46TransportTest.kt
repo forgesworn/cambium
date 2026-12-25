@@ -118,6 +118,69 @@ class Nip46TransportTest {
         }
     }
 
+    /** rust-nostr waits up to ten seconds for every relay to acknowledge every message, and a cold
+     * start sends several. One paired relay that never answers must not cost the first approval that. */
+    @Test fun aRelayThatNeverAnswersDoesNotHoldUpTheFirstSigning() = runBlocking {
+        LocalSignerRelay().use { live ->
+            StalledRelay().use { stalled ->
+                live.relayProposal = null
+                val (result, millis) = coldSigning(live.signer, listOf(stalled.url, live.url))
+                assertTrue("$result", result is HeartwoodResult.Success)
+                assertTrue("The stalled relay was tried", stalled.connections.get() > 0)
+                assertTrue("First signing took $millis ms", millis < 10_000L)
+            }
+        }
+    }
+
+    /** The relays a session uses are the ones the signer answers on, not simply the quickest. */
+    @Test fun aSignerOnlyOnTheSlowerRelayStillSigns() = runBlocking {
+        LocalSignerRelay().use { quick ->
+            LocalSignerRelay().use { slow ->
+                quick.answers = false
+                slow.relayProposal = null
+                slow.upgradeDelayMillis = 1_500L
+                val (result, millis) = coldSigning(slow.signer, listOf(quick.url, slow.url))
+                assertTrue("$result after $millis ms", result is HeartwoodResult.Success)
+                assertTrue(slow.methods.contains("sign_event"))
+            }
+        }
+    }
+
+    /** What the owner waits through: a new session, from nothing to a verified signature. */
+    private suspend fun coldSigning(signer: Keys, relays: List<String>): Pair<HeartwoodResult<String>, Long> {
+        val keys = Keys.generate()
+        val bunker = BunkerUri(signer.publicKey().toHex(), relays, null)
+        val pairing = Pairing(bunker.signerPubkeyHex, relays, null, keys.secretKey().toHex(), keys.publicKey().toHex())
+        val registry = SessionRegistry(clientFactory = { RustNostrHeartwoodClient { bunker } })
+        try {
+            val started = System.nanoTime()
+            val result = registry.withClient(pairing) { it.signEvent("""{"kind":1,"content":"first after a quiet spell"}""") }.result
+            val millis = (System.nanoTime() - started) / 1_000_000L
+            if (result is HeartwoodResult.Success) assertTrue(Event.fromJson(result.value).verify())
+            return result to millis
+        } finally { registry.shutdownAll() }
+    }
+
+    /** Takes the connection and never says a word, like a relay behind a dead tunnel. */
+    private class StalledRelay : Closeable {
+        private val server = ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        val url = "ws://127.0.0.1:${server.localPort}"
+        val connections = java.util.concurrent.atomic.AtomicInteger()
+        private val sockets = CopyOnWriteArrayList<Socket>()
+        private val acceptor = kotlin.concurrent.thread(isDaemon = true) {
+            while (true) {
+                sockets += runCatching { server.accept() }.getOrNull() ?: break
+                connections.incrementAndGet()
+            }
+        }
+
+        override fun close() {
+            server.close()
+            acceptor.join(5_000L)
+            sockets.forEach { runCatching { it.close() } }
+        }
+    }
+
     private class Admission {
         val signer = Keys.generate()
         val secret = "single-use-fixture-token"
@@ -144,6 +207,9 @@ class Nip46TransportTest {
         val connectSecrets = CopyOnWriteArrayList<String>()
         @Volatile var relayProposal: List<String>? = listOf("wss://new.example")
         @Volatile var unsupported = false
+        /** Off: a working relay that the signer is not on. */
+        @Volatile var answers = true
+        @Volatile var upgradeDelayMillis = 0L
         @Volatile private var closed = false
         private val peers = CopyOnWriteArrayList<Peer>()
         private val executor = Executors.newCachedThreadPool()
@@ -171,6 +237,7 @@ class Nip46TransportTest {
                     if (byte < 0 || headers.length > 8192) return
                     headers.append(byte.toChar())
                 }
+                if (upgradeDelayMillis > 0) Thread.sleep(upgradeDelayMillis)
                 val key = headers.lines().first { it.startsWith("Sec-WebSocket-Key:", true) }.substringAfter(':').trim()
                 val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
                     .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
@@ -228,6 +295,7 @@ class Nip46TransportTest {
                         val event = Event.fromJson(message[1].toString())
                         if (!event.verify()) return
                         send(buildJsonArray { add("OK"); add(event.id().toHex()); add(true); add("") })
+                        if (!answers) return
                         val plain = nip44Decrypt(signer.secretKey(), event.author(), event.content())
                         val request = Json.parseToJsonElement(plain).jsonObject
                         val method = request.getValue("method").jsonPrimitive.content
