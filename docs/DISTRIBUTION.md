@@ -12,14 +12,29 @@ what store metadata points at (F-Droid's `Donate:` field takes one URL).
 
 | Channel | Status | Signature users get |
 |---|---|---|
-| GitHub Releases | **Live** (0.9.1 current; v0.2.0 onward) | Ours (the 0.2.0 trust root) |
-| Obtainium | **Live** via the 0.9.1 GitHub release | Ours |
-| Zapstore | **Live** (0.9.1 current; 0.6.0 and 0.7.0 were skipped; v0.3.2 onward) | Ours |
-| F-Droid | **Live** (0.7.1/versionCode 17 verified 2026-10-13; 0.8.0, 0.9.0 and 0.9.1 awaiting automatic rebuild and publication) | Ours, when the reproducibility check passes |
+| GitHub Releases | **Live** (0.9.2 current; v0.2.0 onward) | Ours (the 0.2.0 trust root) |
+| Obtainium | **Live** via the 0.9.2 GitHub release | Ours |
+| Zapstore | **Live** (0.9.2 current; 0.6.0 and 0.7.0 were skipped; v0.3.2 onward) | Ours |
+| F-Droid | **Live** (0.9.1/versionCode 20 listed, checked 2026-12-25; 0.9.2 awaiting automatic rebuild and publication) | Ours, when the reproducibility check passes |
 | IzzyOnDroid (optional extra) | Eligible; their tracker moved to Codeberg (account needed) | Ours |
 | Accrescent | **Blocked externally** — registration is allowlist-only | Ours |
 
 ## GitHub Releases (live)
+
+[0.9.2](https://github.com/forgesworn/cambium/releases/tag/v0.9.2), versionCode 21, was built from a clean clone of the tagged commit
+`e1d46cafb605a2e037cdc2a33e5a3470b897f9fa` (tree `3fec0f5a30ad`). The public APK and `SHA256SUMS` were
+downloaded and verified on 2026-12-25. Its APK SHA-256 is
+`318b042ff6a6d4f59f217fb003dc249253bc1792bb56dac53f6407e27b6a40fb` (19,897,160 bytes). It is signed,
+non-debuggable, contains arm64-v8a and x86_64, omits VCS metadata, and retains the signing
+certificate used by previous releases and the 0.2.0 trust root below.
+
+It carries #40, #46 and #47. The source passed 335 JVM tests, all 46 Android instrumentation tests
+and all 16 UI regressions at 320 dp width and 150% text scaling, in
+[release PR CI](https://github.com/forgesworn/cambium/actions/runs/51859853558) on the identical tree and in
+[main CI](https://github.com/forgesworn/cambium/actions/runs/51860912744). A test build of the same app code signed four
+small events on a real board, one of them after more than five minutes without a request; this APK
+itself has not been tried on a board. The [public delivery receipt](releases/0.9.2.json) records the
+source, hashes, test counts and the GitHub and Zapstore readbacks.
 
 [0.9.1](https://github.com/forgesworn/cambium/releases/tag/v0.9.1), versionCode 20, was built from the clean tagged commit
 `393be1e4d4cf657e77486b30da6146010beaa93c` (tree `187d9c96c0aa`) in a worktree of its own on the build
@@ -100,6 +115,15 @@ obtainium://add/https://github.com/forgesworn/cambium
 ```
 
 ## Zapstore (live)
+
+Version 0.9.2 was published through the existing publisher Heartwood connection and read back on
+2026-12-25. The app, release and file event hashes and signatures verify under the publisher
+identity below. The file event carries versionCode 21, the 0.9.2 SHA-256, the source commit, both
+download URLs and the trust-root certificate hash; the CDN APK matches GitHub byte for byte.
+
+- App event: `f8164922d3290046325f091a490c1a91529684a61adc9060dc827b8e7065f91b`
+- Release event: `3f6b5cfd27553a07a66f55ca015130a34731356f51949e1fdd5077e2dfbce9f1`
+- File event: `9df79450fe0d0b62b7a10ce218df5ab3523f43ff3448fe28da6aa2cb04d581aa`
 
 Version 0.9.1 was published through the existing publisher Heartwood connection and read back on
 2026-10-30. The first attempt was refused as unauthorised: the bunker URI kept in the keychain

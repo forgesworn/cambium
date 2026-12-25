@@ -1,0 +1,78 @@
+{
+  "verified_at": "2026-12-25T23:05:00Z",
+  "version": "0.9.2",
+  "version_code": 21,
+  "source_commit": "e1d46cafb605a2e037cdc2a33e5a3470b897f9fa",
+  "tag": "v0.9.2",
+  "release": "https://github.com/forgesworn/cambium/releases/tag/v0.9.2",
+  "apk": {
+    "version": "0.9.2",
+    "version_code": 21,
+    "sha256": "318b042ff6a6d4f59f217fb003dc249253bc1792bb56dac53f6407e27b6a40fb",
+    "size": 19897160,
+    "certificate_sha256": "9ea188efa9015f7e7f90e1888f586f527b2a0e8a6dcdb3991e41fb4f14eeefc6",
+    "signed": true,
+    "non_debuggable": true,
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "vcs_metadata_absent": true,
+    "built_tree": "3fec0f5a30add95d1331edc7fc4a4dcf9cd5db23",
+    "built_from_clean_clone": true,
+    "source_commit": "e1d46cafb605a2e037cdc2a33e5a3470b897f9fa",
+    "tag": "v0.9.2"
+  },
+  "github": {
+    "release": "https://github.com/forgesworn/cambium/releases/tag/v0.9.2",
+    "tag": "v0.9.2",
+    "source_commit": "e1d46cafb605a2e037cdc2a33e5a3470b897f9fa",
+    "apk_url": "https://github.com/forgesworn/cambium/releases/download/v0.9.2/cambium-0.9.2.apk",
+    "size": 19897160,
+    "sha256": "318b042ff6a6d4f59f217fb003dc249253bc1792bb56dac53f6407e27b6a40fb",
+    "checksum_url": "https://github.com/forgesworn/cambium/releases/download/v0.9.2/SHA256SUMS",
+    "public_bytes_match": true,
+    "is_latest": true
+  },
+  "zapstore": {
+    "version": "0.9.2",
+    "version_code": 21,
+    "publisher": "da19f1cd34beca44be74da4b306d9d1dd86b6343cef94ce22c49c6f59816e5bd",
+    "app_event_id": "f8164922d3290046325f091a490c1a91529684a61adc9060dc827b8e7065f91b",
+    "release_event_id": "3f6b5cfd27553a07a66f55ca015130a34731356f51949e1fdd5077e2dfbce9f1",
+    "asset_event_id": "9df79450fe0d0b62b7a10ce218df5ab3523f43ff3448fe28da6aa2cb04d581aa",
+    "sha256": "318b042ff6a6d4f59f217fb003dc249253bc1792bb56dac53f6407e27b6a40fb",
+    "size": 19897160,
+    "cdn": "https://cdn.zapstore.dev/318b042ff6a6d4f59f217fb003dc249253bc1792bb56dac53f6407e27b6a40fb",
+    "byte_identical_to_github": true,
+    "certificate_matches": true,
+    "source_commit": "e1d46cafb605a2e037cdc2a33e5a3470b897f9fa",
+    "event_hashes_and_signatures_verified": true
+  },
+  "ci": {
+    "release_pr_run": "https://github.com/forgesworn/cambium/actions/runs/51859853558",
+    "release_pr_tree": "3fec0f5a30add95d1331edc7fc4a4dcf9cd5db23",
+    "main_run": "https://github.com/forgesworn/cambium/actions/runs/51860912744",
+    "source_commit": "e1d46cafb605a2e037cdc2a33e5a3470b897f9fa",
+    "standard": {
+      "tests": 46,
+      "failures": 0
+    },
+    "compact_passed": 16
+  },
+  "jvm_tests": {
+    "source_commit": "e1d46cafb605a2e037cdc2a33e5a3470b897f9fa",
+    "ran_on": "the clean clone the APK was built from",
+    "tests": 335,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "release_lint": "passed",
+  "changes_since_0.9.1": [
+    "#40 words for ForgeSworn's own event kinds on the approval screen",
+    "#46 a website's new request replaces its unanswered old one",
+    "#47 a relay that is down no longer holds up the first approval"
+  ],
+  "physical_android_heartwood_app_flows": "a test build of the same app code (version name only differs) signed four small events on a real board, one after more than five minutes without a request; this APK itself has not been tried on a board"
+}
