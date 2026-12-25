@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 (2026-12-25)
 
 - The first approval after a quiet spell no longer waits on a relay that is down. With more than one
   paired relay, one that did not answer held every message up for ten seconds, about 40 seconds in
@@ -8,6 +8,8 @@
 - When a website asks again, the approval screen now shows the new request. Before, an earlier
   request left unanswered stayed on screen and the new one was dropped, so approving it sent the
   website an answer it was no longer waiting for.
+- The approval screen describes ForgeSworn's own event kinds in words, such as signing in to a site or
+  proving that you own a library. The kind number still shows in the details.
 
 ## 0.9.1 (2026-10-30)
 
