@@ -724,6 +724,11 @@ Android apps              Websites
   (60 seconds), and `DecryptCache`'s size (512 entries) are likewise hardcoded rather than
   configurable. The rate-limited shed and AUTH-unavailable log lines exist to gather real data
   without reproducing the client-side burst in logcat.
+- **Leave dead relays out of a session (`RustNostrHeartwoodClient.reachable`)** -- rust-nostr's
+  `NostrConnect` waits up to 10s for *every* relay to acknowledge *every* message, and a cold start
+  sends four, so one paired relay that is down cost the first approval about 40s. `connect` pings all
+  of them at once first and opens the session on those connected when the signer replies. Pick by the
+  signer's reply, never by which relay connects first: the board may not be on the quickest one.
 - The suspected root cause of the one observed process death (concurrent + cancelled rust-nostr
   calls corrupting native state) is a diagnosis from live-test symptoms, not a confirmed repro in
   a controlled setting -- the single-worker gate and `NonCancellable` wrapping address every

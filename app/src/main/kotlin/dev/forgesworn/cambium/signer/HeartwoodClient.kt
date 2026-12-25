@@ -148,11 +148,12 @@ class RustNostrHeartwoodClient internal constructor(
             // out from under the native code -- see HeartwoodSession for where callers actually
             // get bounded-wait behaviour instead.
             withContext(NonCancellable + Dispatchers.IO) {
-                val uri = NostrConnectUri.parse(bunkerUri)
                 val keys = Keys(SecretKey.parse(clientSecretKeyHex))
                 session?.close()
                 session = null
                 signerPubkeyHex = null
+                val remote = parseTransport(bunkerUri)
+                val uri = NostrConnectUri.parse(remote?.let { reachable(it, keys) }?.toUriString() ?: bunkerUri)
                 // The handshake proves the board is reachable and which identity answers, and
                 // needs no press on the board, so it keeps the short bound: an unplugged board or
                 // a dead relay is reported in HANDSHAKE_TIMEOUT. rust-nostr fixes one timeout per
@@ -166,11 +167,31 @@ class RustNostrHeartwoodClient internal constructor(
                 }
                 session = NostrConnect(uri, keys, CALL_TIMEOUT, RelayOptions())
                 signerPubkeyHex = connectedPubkeyHex
-                transport = parseTransport(bunkerUri)
+                transport = remote
                 transportKeys = keys
                 connectedPubkeyHex
             }
         }
+
+    /**
+     * [remote] with only the relays that are up, or null to use it as it is.
+     *
+     * rust-nostr waits for every relay to acknowledge every message, up to ten seconds each time,
+     * and a cold start sends four of them. One paired relay that does not answer therefore cost the
+     * first approval after a quiet spell about 40 seconds. A ping sent to all of them at once shows
+     * which are connected by the time the signer replies. That always includes the one it replied
+     * on, so the signer is never cut off by a quicker relay it does not use.
+     *
+     * No reply settles nothing (a signer may ignore a ping, and a relay may want a sign-in first),
+     * so every relay stays. The saved pairing is not changed: a relay left out now is tried again
+     * by the next session. With one relay there is nothing to leave out, so nothing is asked, and a
+     * first pairing (the only connection that carries a secret) still opens with `connect`.
+     */
+    private suspend fun reachable(remote: BunkerUri, keys: Keys): BunkerUri? {
+        if (remote.relays.size < 2 || remote.secret != null) return null
+        val reply = exchange(remote, keys, "ping", RELAY_CHECK_MILLIS) ?: return null
+        return remote.copy(relays = remote.relays.filter { it in reply.connectedRelays }.ifEmpty { return null })
+    }
 
     override suspend fun getPublicKey(): HeartwoodResult<String> = withSession { client ->
         client.getPublicKey().toHex()
@@ -196,7 +217,13 @@ class RustNostrHeartwoodClient internal constructor(
         val remote = transport ?: return null
         val keys = transportKeys ?: return null
         if (session == null) return null
-        return withContext(NonCancellable + Dispatchers.IO) {
+        return exchange(remote, keys, method, waitMillis)?.response
+    }
+
+    private class Reply(val response: JsonObject, val connectedRelays: Set<String>)
+
+    private suspend fun exchange(remote: BunkerUri, keys: Keys, method: String, waitMillis: Long): Reply? =
+        withContext(NonCancellable + Dispatchers.IO) {
             runCatching {
                 coroutineScope {
                     val relayClient = Client(NostrSigner.keys(keys))
@@ -204,10 +231,10 @@ class RustNostrHeartwoodClient internal constructor(
                     try {
                         // The same ephemeral NIP-46 client identity already used on these relays.
                         relayClient.automaticAuthentication(true)
-                        val relays = remote.relays.take(RelaySwitch.MAX_RELAYS).map(RelayUrl::parse)
+                        val urls = remote.relays.take(RelaySwitch.MAX_RELAYS).associateBy(RelayUrl::parse)
+                        val relays = urls.keys.toList()
                         relays.forEach { relayClient.addRelay(it) }
                         relayClient.connect()
-                        relayClient.waitForConnection(Duration.ofMillis(waitMillis))
                         val remoteKey = PublicKey.parse(remote.signerPubkeyHex)
                         val requestId = UUID.randomUUID().toString()
                         val response = CompletableDeferred<JsonObject>()
@@ -231,7 +258,13 @@ class RustNostrHeartwoodClient internal constructor(
                                 (System.currentTimeMillis() / 1000L - 30L).toULong())), null)
                         val request = Nip46Envelope.request(keys, remoteKey, requestId, method)
                         relayClient.sendMsgTo(relays, ClientMessage.event(request))
-                        withTimeoutOrNull(waitMillis) { response.await() }
+                        // rust-nostr holds the subscription and the request for a relay that is still
+                        // connecting, so there is no wait for the slowest one before sending.
+                        withTimeoutOrNull(waitMillis) { response.await() }?.let { body ->
+                            val connected = relayClient.relays().filterValues { it.isConnected() }.keys
+                                .mapNotNull { up -> urls.entries.firstOrNull { it.key == up }?.value }
+                            Reply(body, connected.toSet())
+                        }
                     } finally {
                         relayClient.shutdown()
                         listener?.join()
@@ -240,7 +273,6 @@ class RustNostrHeartwoodClient internal constructor(
                 }
             }.getOrNull()
         }
-    }
 
     override suspend fun signEvent(eventJson: String): HeartwoodResult<String> {
         val connectedPubkeyHex = signerPubkeyHex
@@ -288,6 +320,8 @@ class RustNostrHeartwoodClient internal constructor(
     }
 
     private companion object {
+        /** How long [reachable] waits for the signer. A signer that is there answers well within it. */
+        const val RELAY_CHECK_MILLIS = 5_000L
         /** Bounds the connect handshake, which no press on the board can delay: it answers at
          * once or not at all, so an unreachable board is known within this. */
         val HANDSHAKE_TIMEOUT: Duration = Duration.ofSeconds(20)
