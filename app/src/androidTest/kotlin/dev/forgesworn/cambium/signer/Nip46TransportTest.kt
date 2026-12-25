@@ -143,14 +143,14 @@ class Nip46TransportTest {
     @Test fun anEventThatFitsIsSignedTheStandardWayWithoutAskingAnything() = withSigner { relay, client ->
         relay.capabilities = COMPACT
         assertSigned(relay, 5_000, client.signEvent(eventOf(5_000)))
-        assertEquals(listOf("sign_event"), relay.methods.toList())
+        assertEquals(listOf("sign_event"), relay.asked())
     }
 
     @Test fun aLargeEventGoesInTheCompactFormAndSupportIsAskedOnce() = withSigner { relay, client ->
         relay.capabilities = COMPACT
         assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
         assertSigned(relay, 16_000, client.signEvent(eventOf(16_000)))
-        assertEquals(listOf("heartwood_capabilities", "sign_event_compact", "sign_event_compact"), relay.methods.toList())
+        assertEquals(listOf("heartwood_capabilities", "sign_event_compact", "sign_event_compact"), relay.asked())
     }
 
     @Test fun aLargeEventStaysStandardWithoutSupportAndSilenceIsAskedAgain() = withSigner { relay, client ->
@@ -160,7 +160,7 @@ class Nip46TransportTest {
         assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
         assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
         assertEquals(listOf("heartwood_capabilities", "sign_event", "heartwood_capabilities", "sign_event", "sign_event"),
-            relay.methods.toList())
+            relay.asked())
     }
 
     @Test fun aCompactReplyThatDoesNotMatchTheEventIsRefused() = withSigner { relay, client ->
@@ -185,14 +185,14 @@ class Nip46TransportTest {
         assertTrue(isPolicyRefusal(refused))
         relay.compactError = "timeout"
         assertEquals(HeartwoodResult.Failure(HeartwoodError.Timeout), client.signEvent(eventOf(15_000)))
-        assertEquals(listOf("heartwood_capabilities", "sign_event_compact", "sign_event_compact"), relay.methods.toList())
+        assertEquals(listOf("heartwood_capabilities", "sign_event_compact", "sign_event_compact"), relay.asked())
     }
 
     @Test fun anEventTheBoardCouldNotReadIsRefusedWithoutSendingIt() = withSigner { relay, client ->
         relay.capabilities = COMPACT
         assertEquals(HeartwoodResult.Failure(HeartwoodError.Protocol("event is too large for this signer")),
             client.signEvent(eventOf(21_000)))
-        assertEquals(listOf("heartwood_capabilities"), relay.methods.toList())
+        assertEquals(listOf("heartwood_capabilities"), relay.asked())
     }
 
     private companion object { val COMPACT = listOf("sign_event", "sign_event_compact") }
@@ -221,6 +221,8 @@ class Nip46TransportTest {
         val url = "ws://127.0.0.1:${server.localPort}"
         val methods = CopyOnWriteArrayList<String>()
         val connectSecrets = CopyOnWriteArrayList<String>()
+        /** What was asked, without the `connect` the SDK sends before a session's first request. */
+        fun asked(): List<String> = methods.filter { it != "connect" }
         @Volatile var relayProposal: List<String>? = listOf("wss://new.example")
         @Volatile var unsupported = false
         /** Methods named by heartwood_capabilities, or null to leave the question unanswered. */
