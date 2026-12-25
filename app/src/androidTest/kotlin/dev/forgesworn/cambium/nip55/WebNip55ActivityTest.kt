@@ -89,12 +89,19 @@ class WebNip55ActivityTest {
         val second = answersOpenedAt("second.example")
         try {
             ActivityScenario.launch<SignerActivity>(publicKeyRequest("first.example")).use { scenario ->
-                scenario.onActivity { assertEquals("first.example", it.shownHost()) }
+                lateinit var launched: Intent
+                scenario.onActivity {
+                    launched = it.intent
+                    assertEquals("first.example", it.shownHost())
+                }
                 context.startActivity(asABrowserWould(publicKeyRequest("second.example")))
                 scenario.waitUntil("the second request is shown") { it.shownHost() == "second.example" }
                 // Only once the hold is over, as a person would.
                 scenario.waitUntil("Approve can be pressed") { it.approve().isEnabled }
-                scenario.onActivity { it.approve().performClick() }
+                scenario.onActivity {
+                    it.keepsTheSecondRequest(launched)
+                    it.approve().performClick()
+                }
                 InstrumentationRegistry.getInstrumentation().waitForMonitorWithTimeout(second, 5_000)
                 assertEquals(1, second.hits)
                 assertEquals(0, first.hits)
@@ -111,6 +118,7 @@ class WebNip55ActivityTest {
         try {
             ActivityScenario.launch<SignerActivity>(publicKeyRequest("first.example")).use { scenario ->
                 scenario.onActivity { activity ->
+                    val launched = activity.intent
                     assertTrue(activity.approve().isEnabled)
                     InstrumentationRegistry.getInstrumentation()
                         .callActivityOnNewIntent(activity, publicKeyRequest("second.example"))
@@ -120,6 +128,7 @@ class WebNip55ActivityTest {
                     activity.approve().performClick()
                     assertEquals(0, answers.hits)
                     assertFalse(activity.isFinishing)
+                    activity.keepsTheSecondRequest(launched)
                 }
                 scenario.waitUntil("Approve can be pressed again") { it.approve().isEnabled }
             }
@@ -185,6 +194,16 @@ class WebNip55ActivityTest {
     private fun SignerActivity.shownHost() = findViewById<TextView>(R.id.appValue).text.toString()
 
     private fun SignerActivity.approve() = findViewById<View>(R.id.approveButton)
+
+    /**
+     * If Android recreates the activity it starts again from this intent, so it must be the newer
+     * one. Then puts [launched] back: ActivityScenario follows an activity by the intent that
+     * launched it, and could not close one whose intent has changed.
+     */
+    private fun SignerActivity.keepsTheSecondRequest(launched: Intent) {
+        assertEquals(publicKeyRequest("second.example").data, intent.data)
+        intent = launched
+    }
 
     private fun ActivityScenario<SignerActivity>.waitUntil(what: String, check: (SignerActivity) -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 5_000
