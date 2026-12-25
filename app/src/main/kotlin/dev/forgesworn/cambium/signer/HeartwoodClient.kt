@@ -138,6 +138,8 @@ class RustNostrHeartwoodClient internal constructor(
     private var transportKeys: Keys? = null
     /** The user identity proved by this exact NIP-46 session's connect handshake. */
     private var signerPubkeyHex: String? = null
+    /** Whether this signer offers [CompactSigning]; null until it has said so either way. */
+    private var offersCompactSigning: Boolean? = null
 
     override suspend fun connect(bunkerUri: String, clientSecretKeyHex: String): HeartwoodResult<String> =
         heartwoodCatch {
@@ -153,6 +155,7 @@ class RustNostrHeartwoodClient internal constructor(
                 session?.close()
                 session = null
                 signerPubkeyHex = null
+                offersCompactSigning = null
                 // The handshake proves the board is reachable and which identity answers, and
                 // needs no press on the board, so it keeps the short bound: an unplugged board or
                 // a dead relay is reported in HANDSHAKE_TIMEOUT. rust-nostr fixes one timeout per
@@ -191,8 +194,15 @@ class RustNostrHeartwoodClient internal constructor(
     /** SDK 0.44.8 exposes no generic NostrConnect RPC. This narrow channel uses its audited
      * crypto and relay client, the same connection keys and exact bunker author. The notification
      * FFI is ended by shutdown, never cancellation. Only the Kotlin deferred wait times out.
-     * sendMsgTo queues the signed event without waiting for an unrelated relay OK acknowledgement. */
-    private suspend fun rawRpc(method: String, waitMillis: Long): JsonObject? {
+     * sendMsgTo queues the signed event without waiting for an unrelated relay OK acknowledgement.
+     * [connectMillis] bounds the wait for the relays alone, so that one dead relay cannot use up the
+     * time an approval on the board needs. */
+    private suspend fun rawRpc(
+        method: String,
+        waitMillis: Long,
+        params: JsonArray = JsonArray(emptyList()),
+        connectMillis: Long = waitMillis,
+    ): JsonObject? {
         val remote = transport ?: return null
         val keys = transportKeys ?: return null
         if (session == null) return null
@@ -207,7 +217,7 @@ class RustNostrHeartwoodClient internal constructor(
                         val relays = remote.relays.take(RelaySwitch.MAX_RELAYS).map(RelayUrl::parse)
                         relays.forEach { relayClient.addRelay(it) }
                         relayClient.connect()
-                        relayClient.waitForConnection(Duration.ofMillis(waitMillis))
+                        relayClient.waitForConnection(Duration.ofMillis(connectMillis))
                         val remoteKey = PublicKey.parse(remote.signerPubkeyHex)
                         val requestId = UUID.randomUUID().toString()
                         val response = CompletableDeferred<JsonObject>()
@@ -229,7 +239,7 @@ class RustNostrHeartwoodClient internal constructor(
                         relayClient.subscribe(Filter().kind(Kind(24133u)).author(remoteKey)
                             .pubkey(keys.publicKey()).since(Timestamp.fromSecs(
                                 (System.currentTimeMillis() / 1000L - 30L).toULong())), null)
-                        val request = Nip46Envelope.request(keys, remoteKey, requestId, method)
+                        val request = Nip46Envelope.request(keys, remoteKey, requestId, method, params)
                         relayClient.sendMsgTo(relays, ClientMessage.event(request))
                         withTimeoutOrNull(waitMillis) { response.await() }
                     } finally {
@@ -245,18 +255,55 @@ class RustNostrHeartwoodClient internal constructor(
     override suspend fun signEvent(eventJson: String): HeartwoodResult<String> {
         val connectedPubkeyHex = signerPubkeyHex
             ?: return HeartwoodResult.Failure(HeartwoodError.NotConnected)
-        return withSession { client ->
-            // NIP-55's web example omits pubkey, created_at and tags; Amber/Primal-compatible
-            // defaults are applied from this session's handshake identity before rust-nostr parses it.
-            val unsigned = UnsignedEvent.fromJson(
-                normaliseUnsignedEvent(
-                    eventJson,
-                    signerPubkeyHex = connectedPubkeyHex,
-                    nowEpochSeconds = System.currentTimeMillis() / 1000L,
-                ),
-            )
-            client.signEvent(unsigned).asJson()
+        // NIP-55's web example omits pubkey, created_at and tags; Amber/Primal-compatible
+        // defaults are applied from this session's handshake identity before rust-nostr parses it.
+        val unsigned = when (val parsed = heartwoodCatch {
+            withContext(NonCancellable + Dispatchers.IO) {
+                UnsignedEvent.fromJson(
+                    normaliseUnsignedEvent(
+                        eventJson,
+                        signerPubkeyHex = connectedPubkeyHex,
+                        nowEpochSeconds = System.currentTimeMillis() / 1000L,
+                    ),
+                )
+            }
+        }) {
+            is HeartwoodResult.Success -> parsed.value
+            is HeartwoodResult.Failure -> return parsed
         }
+        val unsignedJson = unsigned.asJson()
+        if (CompactSigning.exceedsStandardRequest(unsignedJson) && signerOffersCompactSigning()) {
+            return signCompact(CompactSigning.params(unsignedJson), connectedPubkeyHex)
+        }
+        return withSession { client -> client.signEvent(unsigned).asJson() }
+    }
+
+    /** Asked only when an event is too large for the standard form, because a signer that does not
+     * speak Heartwood's extensions may still take it that way. No answer is not remembered as a no. */
+    private suspend fun signerOffersCompactSigning(): Boolean {
+        offersCompactSigning?.let { return it }
+        val response = rawRpc(CompactSigning.CAPABILITIES_METHOD, waitMillis = 5_000L, connectMillis = 3_000L)
+            ?: return false
+        return CompactSigning.isAdvertised(response).also { offersCompactSigning = it } ?: false
+    }
+
+    /** Never falls back to the standard form: a refusal or a missed approval would be the same
+     * there, and would ask the user a second time. */
+    private suspend fun signCompact(params: JsonArray, signerPubkeyHex: String): HeartwoodResult<String> {
+        if (CompactSigning.isUnreadable(params)) {
+            return HeartwoodResult.Failure(HeartwoodError.Protocol("event is too large for this signer"))
+        }
+        val response = rawRpc(CompactSigning.METHOD, COMPACT_REPLY_MILLIS, params, connectMillis = 3_000L)
+            ?: return HeartwoodResult.Failure(HeartwoodError.Timeout)
+        CompactSigning.errorOf(response)?.let {
+            return HeartwoodResult.Failure(heartwoodErrorForSdkMessage(it))
+        }
+        val signedJson = CompactSigning.rebuild(params, response, signerPubkeyHex)
+        val verified = signedJson != null && withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { Event.fromJson(signedJson).verify() }.getOrDefault(false)
+        }
+        return if (verified) HeartwoodResult.Success(signedJson!!)
+        else HeartwoodResult.Failure(HeartwoodError.Protocol("signer returned an invalid signature"))
     }
 
     override suspend fun nip04Encrypt(pubkeyHex: String, content: String): HeartwoodResult<String> =
@@ -275,6 +322,7 @@ class RustNostrHeartwoodClient internal constructor(
         session?.close()
         session = null
         signerPubkeyHex = null
+        offersCompactSigning = null
         transport = null
         transportKeys = null
     }
@@ -298,13 +346,23 @@ class RustNostrHeartwoodClient internal constructor(
          * own wait is [SessionRegistry.INTENT_TIMEOUT_MILLIS]; this stays just under it so the
          * board's own answer, a signature or its "timeout", reaches the caller first. */
         val CALL_TIMEOUT: Duration = Duration.ofSeconds(40)
+        /** The same trade-off for [signCompact], which may first spend up to 11 seconds asking what
+         * the signer supports and connecting: longer than the board's 30-second window, and the
+         * whole request still ends within [SessionRegistry.INTENT_TIMEOUT_MILLIS]. */
+        const val COMPACT_REPLY_MILLIS = 34_000L
     }
 }
 
 /** Shared with Android boundary tests: the native SDK supplies every cryptographic operation. */
 internal object Nip46Envelope {
-    fun request(keys: Keys, remote: PublicKey, id: String, method: String): Event {
-        val content = nip44Encrypt(keys.secretKey(), remote, RelaySwitch.request(id, method), Nip44Version.V2)
+    fun request(
+        keys: Keys,
+        remote: PublicKey,
+        id: String,
+        method: String,
+        params: JsonArray = JsonArray(emptyList()),
+    ): Event {
+        val content = nip44Encrypt(keys.secretKey(), remote, RelaySwitch.request(id, method, params), Nip44Version.V2)
         return EventBuilder(Kind(24133u), content).tags(listOf(Tag.publicKey(remote))).signWithKeys(keys)
     }
 

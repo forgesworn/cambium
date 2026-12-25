@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Sign larger events, such as a long follow list. An event too large for Heartwood's standard
+  request, about 12 KB, now goes in its compact form, which takes about half as much again. An event
+  too large even for that is refused at once instead of timing out. Needs Heartwood firmware that
+  lists `sign_event_compact` in its capabilities; other signers are asked the standard way.
+
 ## 0.9.1 (2026-10-30)
 
 - A request approved late in Heartwood's 30-second on-device window now reaches the app that

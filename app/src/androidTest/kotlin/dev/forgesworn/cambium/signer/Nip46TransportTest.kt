@@ -118,6 +118,85 @@ class Nip46TransportTest {
         }
     }
 
+    private fun withSigner(block: suspend (LocalSignerRelay, HeartwoodClient) -> Unit) = runBlocking {
+        LocalSignerRelay().use { relay ->
+            val bunker = BunkerUri(relay.signer.publicKey().toHex(), listOf(relay.url), null)
+            val client = RustNostrHeartwoodClient { bunker }
+            try {
+                assertTrue(client.connect(bunker.toUriString(), Keys.generate().secretKey().toHex()) is HeartwoodResult.Success)
+                relay.methods.clear()
+                block(relay, client)
+            } finally { client.disconnect() }
+        }
+    }
+
+    private fun eventOf(contentLength: Int) = """{"kind":1,"content":"${"a".repeat(contentLength)}"}"""
+
+    private fun assertSigned(relay: LocalSignerRelay, contentLength: Int, result: HeartwoodResult<String>) {
+        assertTrue(result.toString().take(200), result is HeartwoodResult.Success)
+        val event = Event.fromJson((result as HeartwoodResult.Success).value)
+        assertTrue(event.verify())
+        assertEquals(relay.signer.publicKey().toHex(), event.author().toHex())
+        assertEquals("a".repeat(contentLength), event.content())
+    }
+
+    @Test fun anEventThatFitsIsSignedTheStandardWayWithoutAskingAnything() = withSigner { relay, client ->
+        relay.capabilities = COMPACT
+        assertSigned(relay, 5_000, client.signEvent(eventOf(5_000)))
+        assertEquals(listOf("sign_event"), relay.methods.toList())
+    }
+
+    @Test fun aLargeEventGoesInTheCompactFormAndSupportIsAskedOnce() = withSigner { relay, client ->
+        relay.capabilities = COMPACT
+        assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
+        assertSigned(relay, 16_000, client.signEvent(eventOf(16_000)))
+        assertEquals(listOf("heartwood_capabilities", "sign_event_compact", "sign_event_compact"), relay.methods.toList())
+    }
+
+    @Test fun aLargeEventStaysStandardWithoutSupportAndSilenceIsAskedAgain() = withSigner { relay, client ->
+        relay.capabilities = null
+        assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
+        relay.capabilities = listOf("sign_event")
+        assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
+        assertSigned(relay, 15_000, client.signEvent(eventOf(15_000)))
+        assertEquals(listOf("heartwood_capabilities", "sign_event", "heartwood_capabilities", "sign_event", "sign_event"),
+            relay.methods.toList())
+    }
+
+    @Test fun aCompactReplyThatDoesNotMatchTheEventIsRefused() = withSigner { relay, client ->
+        relay.capabilities = COMPACT
+        val stranger = Keys.generate()
+        listOf<(JsonObject) -> JsonObject>(
+            { JsonObject(it + ("id" to JsonPrimitive("0".repeat(64)))) },
+            { JsonObject(it + ("sig" to JsonPrimitive("0".repeat(128)))) },
+            { JsonObject(it + ("created_at" to JsonPrimitive(1))) },
+            { JsonObject(it + ("pubkey" to JsonPrimitive(stranger.publicKey().toHex()))) },
+        ).forEachIndexed { index, change ->
+            relay.compactReply = change
+            assertTrue("case $index", (client.signEvent(eventOf(15_000)) as? HeartwoodResult.Failure)?.error is HeartwoodError.Protocol)
+        }
+    }
+
+    @Test fun aRefusalIsReportedOnceAndNeverRetriedTheStandardWay() = withSigner { relay, client ->
+        relay.capabilities = COMPACT
+        relay.compactError = "user denied"
+        val refused = (client.signEvent(eventOf(15_000)) as HeartwoodResult.Failure).error
+        assertEquals(HeartwoodError.Protocol("user denied"), refused)
+        assertTrue(isPolicyRefusal(refused))
+        relay.compactError = "timeout"
+        assertEquals(HeartwoodResult.Failure(HeartwoodError.Timeout), client.signEvent(eventOf(15_000)))
+        assertEquals(listOf("heartwood_capabilities", "sign_event_compact", "sign_event_compact"), relay.methods.toList())
+    }
+
+    @Test fun anEventTheBoardCouldNotReadIsRefusedWithoutSendingIt() = withSigner { relay, client ->
+        relay.capabilities = COMPACT
+        assertEquals(HeartwoodResult.Failure(HeartwoodError.Protocol("event is too large for this signer")),
+            client.signEvent(eventOf(21_000)))
+        assertEquals(listOf("heartwood_capabilities"), relay.methods.toList())
+    }
+
+    private companion object { val COMPACT = listOf("sign_event", "sign_event_compact") }
+
     private class Admission {
         val signer = Keys.generate()
         val secret = "single-use-fixture-token"
@@ -144,6 +223,10 @@ class Nip46TransportTest {
         val connectSecrets = CopyOnWriteArrayList<String>()
         @Volatile var relayProposal: List<String>? = listOf("wss://new.example")
         @Volatile var unsupported = false
+        /** Methods named by heartwood_capabilities, or null to leave the question unanswered. */
+        @Volatile var capabilities: List<String>? = null
+        @Volatile var compactError: String? = null
+        @Volatile var compactReply: (JsonObject) -> JsonObject = { it }
         @Volatile private var closed = false
         private val peers = CopyOnWriteArrayList<Peer>()
         private val executor = Executors.newCachedThreadPool()
@@ -240,6 +323,8 @@ class Nip46TransportTest {
                         } else if (admission != null && !admission.permits(event.author().toHex())) {
                             "unauthorised client"
                         } else null
+                        if (method == "heartwood_capabilities" && capabilities == null) return
+                        val error = admissionError ?: compactError?.takeIf { method == "sign_event_compact" }
                         val result: JsonElement = when (method) {
                             "connect" -> JsonPrimitive("ack")
                             "get_public_key" -> JsonPrimitive(signer.publicKey().toHex())
@@ -249,12 +334,24 @@ class Nip46TransportTest {
                                 val unsigned = request.getValue("params").jsonArray[0].jsonPrimitive.content
                                 JsonPrimitive(UnsignedEvent.fromJson(unsigned).signWithKeys(signer).asJson())
                             }
+                            "heartwood_capabilities" -> JsonPrimitive(buildJsonObject {
+                                put("version", 1)
+                                put("methods", JsonArray(capabilities.orEmpty().map(::JsonPrimitive)))
+                            }.toString())
+                            "sign_event_compact" -> {
+                                val unsigned = request.getValue("params").jsonArray[0].jsonObject.toString()
+                                val signed = Json.parseToJsonElement(
+                                    UnsignedEvent.fromJson(unsigned).signWithKeys(signer).asJson()).jsonObject
+                                JsonPrimitive(compactReply(JsonObject(signed.filterKeys {
+                                    it in setOf("id", "pubkey", "created_at", "sig")
+                                })).toString())
+                            }
                             else -> JsonNull
                         }
                         fun response(author: Keys = signer, replyId: String = id, recipient: PublicKey = event.author(), bad: Boolean = false): Event {
                             val body = buildJsonObject {
                                 put("id", replyId)
-                                if (admissionError != null) put("error", admissionError)
+                                if (error != null) put("error", error)
                                 else if (unsupported && method == "switch_relays") put("error", "unsupported method")
                                 else put("result", if (bad) JsonArray(listOf(JsonPrimitive("wss://attacker.example"))) else result)
                             }

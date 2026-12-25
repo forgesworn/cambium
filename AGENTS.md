@@ -684,6 +684,13 @@ Android apps              Websites
   Only the disposable pairing check sends the admission secret. Stored pairings, including legacy
   migrated entries, were saved after that successful check; registry connections resume with the
   same authorised client key and omit the secret after restart, reconnect and relay migration.
+- `signer/CompactSigning.kt` -- pure Kotlin: an event too large for the standard NIP-46 request
+  (12,800 bytes on Heartwood, counting every escaped quote mark) goes as `sign_event_compact`, which
+  Heartwood takes up to 18,944 bytes. Smaller events never use it or ask about it. The signer must
+  list the method in `heartwood_capabilities` first, because a strictly typed signer never answers a
+  request whose params hold an object. The short reply leaves the content out, so the full event is
+  rebuilt from our own copy and its id and signature are checked before it is returned. A refusal,
+  a missed approval or a timeout never falls back to `sign_event`.
 - Explicit NIP-55 SINGLE_TOP + CLEAR_TOP batches queue up to 32 native requests and return ordered
   `results`. Unattributable reused intents need visible one-shot consent; they cannot borrow the
   initial caller's approval. API 35's current caller must match the result recipient when known.
